@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 from sklearn.ensemble import RandomForestRegressor
@@ -7,8 +8,8 @@ from sklearn.model_selection import train_test_split
 st.set_page_config(page_title="Bike Sharing Dashboard", layout="wide")
 st.title("Bike Sharing Dashboard")
 st.caption(
-    "Explore hourly bike-sharing demand across seasons, weather conditions, and times of day. "
-    "Use the filters on the left to narrow down the data, or open the Predict Rides tab to estimate demand."
+    "Explore historical hourly bike-sharing demand across seasons and weather conditions, "
+    "or open the Future Scenario Predictor tab to estimate demand for upcoming conditions."
 )
 
 df = pd.read_csv("Bike_sharing.csv")
@@ -40,6 +41,21 @@ df["weather_name"] = df["weather_code"].map(weather_map).fillna(
 )
 df["holiday_label"] = df["is_holiday"].map({0: "No", 1: "Yes"}).fillna("No")
 df["weekend_label"] = df["is_weekend"].map({0: "No", 1: "Yes"}).fillna("No")
+
+
+def infer_season_from_date(d: date) -> str:
+    if d.month in (3, 4, 5):
+        return "Spring"
+    if d.month in (6, 7, 8):
+        return "Summer"
+    if d.month in (9, 10, 11):
+        return "Fall"
+    return "Winter"
+
+
+def infer_weekend_from_date(d: date) -> int:
+    return 1 if d.weekday() >= 5 else 0
+
 
 # Sidebar filters
 st.sidebar.header("Filter Data")
@@ -79,7 +95,7 @@ if filtered.empty:
     st.warning("No records match your current filters. Try selecting more seasons or expanding the date range.")
     st.stop()
 
-tab1, tab2, tab3 = st.tabs(["Overview & Charts", "Data Table", "Predict Rides"])
+tab1, tab2, tab3 = st.tabs(["Overview & Charts", "Data Table", "Future Scenario Predictor"])
 
 with tab1:
     col1, col2, col3 = st.columns(3)
@@ -148,8 +164,11 @@ with tab2:
     )
 
 with tab3:
-    st.subheader("Predict Hourly Bike Rides")
-    st.caption("Pick a quick preset scenario below or adjust the sliders manually to estimate expected rides for that hour.")
+    st.subheader("Future Scenario Ride Predictor")
+    st.caption(
+        "Choose a future date and expected weather scenario to estimate hourly demand. "
+        "Note: Because predictions rely on historical patterns and your expected weather inputs rather than a live forecast feed, treat results as scenario estimates."
+    )
 
     @st.cache_resource
     def train_model(data: pd.DataFrame):
@@ -174,106 +193,107 @@ with tab3:
     def closest_weather(target_code: float) -> float:
         return target_code if target_code in available_weather_codes else available_weather_codes[0]
 
-    # Preset scenarios for easy testing
-    if "preset_season" not in st.session_state:
-        st.session_state.preset_season = "Summer"
+    today = date.today()
+    default_future_date = today + timedelta(days=1)
+
+    if "future_date" not in st.session_state:
+        st.session_state.future_date = default_future_date
         st.session_state.preset_hour = 8
         st.session_state.preset_temp = 20.0
         st.session_state.preset_feels = 20.0
         st.session_state.preset_hum = 60.0
         st.session_state.preset_wind = 12.0
         st.session_state.preset_weather = closest_weather(1.0)
-        st.session_state.preset_weekend = 0
         st.session_state.preset_holiday = 0
 
     b1, b2, b3 = st.columns(3)
-    if b1.button("Morning Commute (Clear Summer)"):
-        st.session_state.preset_season = "Summer"
+    if b1.button("Tomorrow Morning Commute"):
+        st.session_state.future_date = today + timedelta(days=1)
         st.session_state.preset_hour = 8
         st.session_state.preset_temp = 21.0
         st.session_state.preset_feels = 21.0
         st.session_state.preset_hum = 55.0
         st.session_state.preset_wind = 10.0
         st.session_state.preset_weather = closest_weather(1.0)
-        st.session_state.preset_weekend = 0
         st.session_state.preset_holiday = 0
 
-    if b2.button("Sunny Weekend Afternoon"):
-        st.session_state.preset_season = "Fall"
+    if b2.button("Next Weekend Afternoon"):
+        days_until_sat = (5 - today.weekday()) % 7
+        days_until_sat = 7 if days_until_sat == 0 else days_until_sat
+        st.session_state.future_date = today + timedelta(days=days_until_sat)
         st.session_state.preset_hour = 14
-        st.session_state.preset_temp = 19.0
-        st.session_state.preset_feels = 19.0
+        st.session_state.preset_temp = 22.0
+        st.session_state.preset_feels = 22.0
         st.session_state.preset_hum = 50.0
         st.session_state.preset_wind = 11.0
         st.session_state.preset_weather = closest_weather(1.0)
-        st.session_state.preset_weekend = 1
         st.session_state.preset_holiday = 0
 
-    if b3.button("Rainy Winter Night"):
-        st.session_state.preset_season = "Winter"
-        st.session_state.preset_hour = 22
-        st.session_state.preset_temp = 5.0
-        st.session_state.preset_feels = 2.0
-        st.session_state.preset_hum = 88.0
-        st.session_state.preset_wind = 22.0
+    if b3.button("Cool Rainy Evening (Next Week)"):
+        st.session_state.future_date = today + timedelta(days=7)
+        st.session_state.preset_hour = 19
+        st.session_state.preset_temp = 11.0
+        st.session_state.preset_feels = 9.0
+        st.session_state.preset_hum = 85.0
+        st.session_state.preset_wind = 20.0
         st.session_state.preset_weather = closest_weather(7.0)
-        st.session_state.preset_weekend = 0
         st.session_state.preset_holiday = 0
 
-    season_options = ["Spring", "Summer", "Fall", "Winter"]
     p1, p2, p3 = st.columns(3)
     with p1:
-        pred_season_name = st.selectbox(
-            "Season",
-            season_options,
-            index=season_options.index(st.session_state.preset_season),
+        target_date = st.date_input(
+            "Target Future Date",
+            value=st.session_state.future_date,
+            min_value=today,
+        )
+        inferred_season = infer_season_from_date(target_date)
+        inferred_weekend = infer_weekend_from_date(target_date)
+        st.info(
+            f"Inferred from date: **{inferred_season}** | "
+            f"**{'Weekend' if inferred_weekend == 1 else 'Weekday'}**"
         )
         pred_hour = st.slider("Hour of Day (0-23)", 0, 23, st.session_state.preset_hour)
+
+    with p2:
         pred_temp = st.slider(
-            "Actual Temp (°C)",
+            "Expected Actual Temp (°C)",
             float(df["t1"].min()),
             float(df["t1"].max()),
             float(min(max(st.session_state.preset_temp, df["t1"].min()), df["t1"].max())),
         )
-    with p2:
         pred_feels = st.slider(
-            "Feels Like Temp (°C)",
+            "Expected Feels Like Temp (°C)",
             float(df["t2"].min()),
             float(df["t2"].max()),
             float(min(max(st.session_state.preset_feels, df["t2"].min()), df["t2"].max())),
         )
         pred_hum = st.slider(
-            "Humidity (%)",
+            "Expected Humidity (%)",
             float(df["hum"].min()),
             float(df["hum"].max()),
             float(min(max(st.session_state.preset_hum, df["hum"].min()), df["hum"].max())),
         )
+
+    with p3:
         pred_wind = st.slider(
-            "Wind Speed (km/h)",
+            "Expected Wind Speed (km/h)",
             float(df["wind_speed"].min()),
             float(df["wind_speed"].max()),
             float(min(max(st.session_state.preset_wind, df["wind_speed"].min()), df["wind_speed"].max())),
         )
-    with p3:
         default_weather_idx = (
             available_weather_codes.index(st.session_state.preset_weather)
             if st.session_state.preset_weather in available_weather_codes
             else 0
         )
         pred_weather = st.selectbox(
-            "Weather Condition",
+            "Expected Weather Condition",
             available_weather_codes,
             index=default_weather_idx,
             format_func=lambda code: weather_map.get(code, f"Code {int(code)}"),
         )
-        pred_weekend = st.selectbox(
-            "Weekend?",
-            [0, 1],
-            index=st.session_state.preset_weekend,
-            format_func=lambda x: "Yes" if x == 1 else "No",
-        )
         pred_holiday = st.selectbox(
-            "Holiday?",
+            "Public Holiday?",
             [0, 1],
             index=st.session_state.preset_holiday,
             format_func=lambda x: "Yes" if x == 1 else "No",
@@ -289,19 +309,21 @@ with tab3:
                 "wind_speed": pred_wind,
                 "weather_code": pred_weather,
                 "is_holiday": pred_holiday,
-                "is_weekend": pred_weekend,
-                "season": season_reverse_map[pred_season_name],
+                "is_weekend": inferred_weekend,
+                "season": season_reverse_map[inferred_season],
             }
         ]
     )
 
     predicted_rides = max(0, int(round(model.predict(input_row)[0])))
 
+    st.markdown(f"**Scenario Summary:** `{target_date}` at `{pred_hour:02d}:00` ({inferred_season}, {weather_map.get(pred_weather, 'Weather')})")
+
     res1, res2, res3 = st.columns(3)
     res1.metric(
-        "Predicted Rides in That Hour",
+        "Estimated Rides in That Hour",
         f"{predicted_rides:,}",
-        help="Estimated number of bike rentals for the selected conditions.",
+        help="Projected hourly bike rentals for the selected future date, hour, and expected weather.",
     )
     res2.metric(
         "Model Fit (R²)",
