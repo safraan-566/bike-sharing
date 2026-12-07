@@ -181,4 +181,135 @@ with tab3:
         st.session_state.preset_temp = 20.0
         st.session_state.preset_feels = 20.0
         st.session_state.preset_hum = 60.0
-        st.session
+        st.session_state.preset_wind = 12.0
+        st.session_state.preset_weather = closest_weather(1.0)
+        st.session_state.preset_weekend = 0
+        st.session_state.preset_holiday = 0
+
+    b1, b2, b3 = st.columns(3)
+    if b1.button("Morning Commute (Clear Summer)"):
+        st.session_state.preset_season = "Summer"
+        st.session_state.preset_hour = 8
+        st.session_state.preset_temp = 21.0
+        st.session_state.preset_feels = 21.0
+        st.session_state.preset_hum = 55.0
+        st.session_state.preset_wind = 10.0
+        st.session_state.preset_weather = closest_weather(1.0)
+        st.session_state.preset_weekend = 0
+        st.session_state.preset_holiday = 0
+
+    if b2.button("Sunny Weekend Afternoon"):
+        st.session_state.preset_season = "Fall"
+        st.session_state.preset_hour = 14
+        st.session_state.preset_temp = 19.0
+        st.session_state.preset_feels = 19.0
+        st.session_state.preset_hum = 50.0
+        st.session_state.preset_wind = 11.0
+        st.session_state.preset_weather = closest_weather(1.0)
+        st.session_state.preset_weekend = 1
+        st.session_state.preset_holiday = 0
+
+    if b3.button("Rainy Winter Night"):
+        st.session_state.preset_season = "Winter"
+        st.session_state.preset_hour = 22
+        st.session_state.preset_temp = 5.0
+        st.session_state.preset_feels = 2.0
+        st.session_state.preset_hum = 88.0
+        st.session_state.preset_wind = 22.0
+        st.session_state.preset_weather = closest_weather(7.0)
+        st.session_state.preset_weekend = 0
+        st.session_state.preset_holiday = 0
+
+    season_options = ["Spring", "Summer", "Fall", "Winter"]
+    p1, p2, p3 = st.columns(3)
+    with p1:
+        pred_season_name = st.selectbox(
+            "Season",
+            season_options,
+            index=season_options.index(st.session_state.preset_season),
+        )
+        pred_hour = st.slider("Hour of Day (0-23)", 0, 23, st.session_state.preset_hour)
+        pred_temp = st.slider(
+            "Actual Temp (°C)",
+            float(df["t1"].min()),
+            float(df["t1"].max()),
+            float(min(max(st.session_state.preset_temp, df["t1"].min()), df["t1"].max())),
+        )
+    with p2:
+        pred_feels = st.slider(
+            "Feels Like Temp (°C)",
+            float(df["t2"].min()),
+            float(df["t2"].max()),
+            float(min(max(st.session_state.preset_feels, df["t2"].min()), df["t2"].max())),
+        )
+        pred_hum = st.slider(
+            "Humidity (%)",
+            float(df["hum"].min()),
+            float(df["hum"].max()),
+            float(min(max(st.session_state.preset_hum, df["hum"].min()), df["hum"].max())),
+        )
+        pred_wind = st.slider(
+            "Wind Speed (km/h)",
+            float(df["wind_speed"].min()),
+            float(df["wind_speed"].max()),
+            float(min(max(st.session_state.preset_wind, df["wind_speed"].min()), df["wind_speed"].max())),
+        )
+    with p3:
+        default_weather_idx = (
+            available_weather_codes.index(st.session_state.preset_weather)
+            if st.session_state.preset_weather in available_weather_codes
+            else 0
+        )
+        pred_weather = st.selectbox(
+            "Weather Condition",
+            available_weather_codes,
+            index=default_weather_idx,
+            format_func=lambda code: weather_map.get(code, f"Code {int(code)}"),
+        )
+        pred_weekend = st.selectbox(
+            "Weekend?",
+            [0, 1],
+            index=st.session_state.preset_weekend,
+            format_func=lambda x: "Yes" if x == 1 else "No",
+        )
+        pred_holiday = st.selectbox(
+            "Holiday?",
+            [0, 1],
+            index=st.session_state.preset_holiday,
+            format_func=lambda x: "Yes" if x == 1 else "No",
+        )
+
+    input_row = pd.DataFrame(
+        [
+            {
+                "hour": pred_hour,
+                "t1": pred_temp,
+                "t2": pred_feels,
+                "hum": pred_hum,
+                "wind_speed": pred_wind,
+                "weather_code": pred_weather,
+                "is_holiday": pred_holiday,
+                "is_weekend": pred_weekend,
+                "season": season_reverse_map[pred_season_name],
+            }
+        ]
+    )
+
+    predicted_rides = max(0, int(round(model.predict(input_row)[0])))
+
+    res1, res2, res3 = st.columns(3)
+    res1.metric(
+        "Predicted Rides in That Hour",
+        f"{predicted_rides:,}",
+        help="Estimated number of bike rentals for the selected conditions.",
+    )
+    res2.metric(
+        "Model Fit (R²)",
+        f"{r2:.2f}",
+        help="Closer to 1.00 means the model explains more of the variation in hourly bike rides.",
+    )
+    res3.metric(
+        "Typical Error (MAE)",
+        f"±{mae:.0f} rides",
+        help="Average difference between predicted and actual hourly rides on unseen test data.",
+    )
