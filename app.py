@@ -8,8 +8,7 @@ from sklearn.model_selection import train_test_split
 st.set_page_config(page_title="Bike Sharing Dashboard", layout="wide")
 st.title("Bike Sharing Dashboard")
 st.caption(
-    "Explore historical hourly bike-sharing demand across seasons and weather conditions, "
-    "or open the Future Scenario Predictor tab to forecast a full 24-hour schedule."
+    "Interactive exploration of historical hourly bike-sharing demand and scenario-based 24-hour ride forecasting."
 )
 
 df = pd.read_csv("Bike_sharing.csv")
@@ -106,6 +105,19 @@ if isinstance(selected_dates, tuple) and len(selected_dates) == 2:
 if filtered.empty:
     st.warning("No records match your current filters. Click 'Reset Filters' or widen your selection.")
     st.stop()
+
+active_seasons_text = ", ".join(selected_season) if selected_season else "None"
+if isinstance(selected_dates, tuple) and len(selected_dates) == 2:
+    active_range_text = f"{selected_dates[0]} to {selected_dates[1]}"
+else:
+    active_range_text = f"{min_date} to {max_date}"
+
+st.info(
+    f"**Active View:** Seasons: *{active_seasons_text}*  •  "
+    f"Day Type: *{day_type}*  •  "
+    f"Date Range: *{active_range_text}*  •  "
+    f"Records: *{len(filtered):,}*"
+)
 
 tab1, tab2, tab3 = st.tabs(["Overview & Charts", "Data Table", "Future Scenario Predictor"])
 
@@ -243,154 +255,4 @@ with tab3:
 
     if b2.button("Next Weekend Afternoon"):
         days_until_sat = (5 - today.weekday()) % 7
-        days_until_sat = 7 if days_until_sat == 0 else days_until_sat
-        st.session_state.future_date = today + timedelta(days=days_until_sat)
-        st.session_state.preset_hour = 14
-        st.session_state.preset_temp = 22.0
-        st.session_state.preset_feels = 22.0
-        st.session_state.preset_hum = 50.0
-        st.session_state.preset_wind = 11.0
-        st.session_state.preset_weather = closest_weather(1.0)
-        st.session_state.preset_holiday = 0
-
-    if b3.button("Cool Rainy Evening (Next Week)"):
-        st.session_state.future_date = today + timedelta(days=7)
-        st.session_state.preset_hour = 19
-        st.session_state.preset_temp = 11.0
-        st.session_state.preset_feels = 9.0
-        st.session_state.preset_hum = 85.0
-        st.session_state.preset_wind = 20.0
-        st.session_state.preset_weather = closest_weather(7.0)
-        st.session_state.preset_holiday = 0
-
-    p1, p2, p3 = st.columns(3)
-    with p1:
-        target_date = st.date_input(
-            "Target Future Date",
-            value=st.session_state.future_date,
-            min_value=today,
-        )
-        inferred_season = infer_season_from_date(target_date)
-        inferred_weekend = infer_weekend_from_date(target_date)
-        st.info(
-            f"Inferred from date: **{inferred_season}** | "
-            f"**{'Weekend' if inferred_weekend == 1 else 'Weekday'}**"
-        )
-        pred_hour = st.slider("Selected Hour (0-23)", 0, 23, st.session_state.preset_hour)
-
-    with p2:
-        pred_temp = st.slider(
-            "Expected Actual Temp (°C)",
-            float(df["t1"].min()),
-            float(df["t1"].max()),
-            float(min(max(st.session_state.preset_temp, df["t1"].min()), df["t1"].max())),
-        )
-        pred_feels = st.slider(
-            "Expected Feels Like Temp (°C)",
-            float(df["t2"].min()),
-            float(df["t2"].max()),
-            float(min(max(st.session_state.preset_feels, df["t2"].min()), df["t2"].max())),
-        )
-        pred_hum = st.slider(
-            "Expected Humidity (%)",
-            float(df["hum"].min()),
-            float(df["hum"].max()),
-            float(min(max(st.session_state.preset_hum, df["hum"].min()), df["hum"].max())),
-        )
-
-    with p3:
-        pred_wind = st.slider(
-            "Expected Wind Speed (km/h)",
-            float(df["wind_speed"].min()),
-            float(df["wind_speed"].max()),
-            float(min(max(st.session_state.preset_wind, df["wind_speed"].min()), df["wind_speed"].max())),
-        )
-        default_weather_idx = (
-            available_weather_codes.index(st.session_state.preset_weather)
-            if st.session_state.preset_weather in available_weather_codes
-            else 0
-        )
-        pred_weather = st.selectbox(
-            "Expected Weather Condition",
-            available_weather_codes,
-            index=default_weather_idx,
-            format_func=lambda code: weather_map.get(code, f"Code {int(code)}"),
-        )
-        pred_holiday = st.selectbox(
-            "Public Holiday?",
-            [0, 1],
-            index=st.session_state.preset_holiday,
-            format_func=lambda x: "Yes" if x == 1 else "No",
-        )
-
-    # 24-hour forecast across 0..23 for the chosen future date and weather scenario
-    forecast_rows = [
-        {
-            "hour": h,
-            "t1": pred_temp,
-            "t2": pred_feels,
-            "hum": pred_hum,
-            "wind_speed": pred_wind,
-            "weather_code": pred_weather,
-            "is_holiday": pred_holiday,
-            "is_weekend": inferred_weekend,
-            "season": season_reverse_map[inferred_season],
-        }
-        for h in range(24)
-    ]
-    forecast_X = pd.DataFrame(forecast_rows)
-    raw_preds = model.predict(forecast_X)
-
-    forecast_df = pd.DataFrame(
-        {
-            "Hour": [f"{h:02d}:00" for h in range(24)],
-            "Date": [target_date.isoformat()] * 24,
-            "Season": [inferred_season] * 24,
-            "Weather": [weather_map.get(pred_weather, "Weather")] * 24,
-            "Predicted Rides": [max(0, int(round(val))) for val in raw_preds],
-        }
-    )
-
-    selected_hr_rides = int(forecast_df.loc[pred_hour, "Predicted Rides"])
-    peak_forecast_row = forecast_df.loc[forecast_df["Predicted Rides"].idxmax()]
-    total_24h_rides = int(forecast_df["Predicted Rides"].sum())
-
-    st.markdown(
-        f"**Scenario Summary:** `{target_date}` ({inferred_season}, {weather_map.get(pred_weather, 'Weather')}) — "
-        f"Peak hour expected around **{peak_forecast_row['Hour']}** (~{int(peak_forecast_row['Predicted Rides']):,} rides)"
-    )
-
-    res1, res2, res3, res4 = st.columns(4)
-    res1.metric(
-        f"Rides at {pred_hour:02d}:00",
-        f"{selected_hr_rides:,}",
-        help="Predicted rides for your selected hour on the target date.",
-    )
-    res2.metric(
-        "24-Hr Forecast Total",
-        f"{total_24h_rides:,}",
-        help="Sum of predicted hourly rides across all 24 hours for this scenario.",
-    )
-    res3.metric(
-        "Model Fit (R²)",
-        f"{r2:.2f}",
-        help="Closer to 1.00 means the model explains more of the variation in hourly bike rides.",
-    )
-    res4.metric(
-        "Typical Error (MAE)",
-        f"±{mae:.0f} rides",
-        help="Average difference between predicted and actual hourly rides on unseen test data.",
-    )
-
-    st.subheader(f"24-Hour Predicted Rides for {target_date}")
-    st.caption("Hourly forecast curve across 00:00 to 23:00 using your selected future date and weather inputs.")
-    st.line_chart(forecast_df.set_index("Hour")["Predicted Rides"])
-
-    with st.expander("View & Download 24-Hour Forecast Table"):
-        st.dataframe(forecast_df, use_container_width=True)
-        st.download_button(
-            label="Download 24-Hour Forecast (CSV)",
-            data=forecast_df.to_csv(index=False).encode("utf-8"),
-            file_name=f"forecast_{target_date.isoformat()}.csv",
-            mime="text/csv",
-        )
+        days_until_sat = 7 if days_until_sat == 0 else days_until_
