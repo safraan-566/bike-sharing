@@ -6,6 +6,10 @@ from sklearn.model_selection import train_test_split
 
 st.set_page_config(page_title="Bike Sharing Dashboard", layout="wide")
 st.title("Bike Sharing Dashboard")
+st.caption(
+    "Explore hourly bike-sharing demand across seasons, weather conditions, and times of day. "
+    "Use the filters on the left to narrow down the data, or open the Predict Rides tab to estimate demand."
+)
 
 df = pd.read_csv("Bike_sharing.csv")
 df["timestamp"] = pd.to_datetime(df["timestamp"])
@@ -21,8 +25,25 @@ season_map = {
 season_reverse_map = {v: k for k, v in season_map.items()}
 df["season_name"] = df["season"].map(season_map).fillna(df["season"].astype(str))
 
+weather_map = {
+    1.0: "Clear",
+    2.0: "Few Clouds",
+    3.0: "Broken Clouds",
+    4.0: "Cloudy",
+    7.0: "Light Rain",
+    10.0: "Rain with Thunderstorm",
+    26.0: "Snowfall",
+    94.0: "Freezing Fog",
+}
+df["weather_name"] = df["weather_code"].map(weather_map).fillna(
+    df["weather_code"].apply(lambda x: f"Code {int(x)}" if pd.notna(x) else "Unknown")
+)
+df["holiday_label"] = df["is_holiday"].map({0: "No", 1: "Yes"}).fillna("No")
+df["weekend_label"] = df["is_weekend"].map({0: "No", 1: "Yes"}).fillna("No")
+
 # Sidebar filters
-st.sidebar.header("Filters")
+st.sidebar.header("Filter Data")
+st.sidebar.caption("Selections below update all metrics, charts, and the data table.")
 
 seasons = [s for s in ["Spring", "Summer", "Fall", "Winter"] if s in df["season_name"].unique()]
 selected_season = st.sidebar.multiselect("Season", seasons, default=seasons)
@@ -55,34 +76,39 @@ if isinstance(selected_dates, tuple) and len(selected_dates) == 2:
     filtered = filtered[(filtered["date"] >= start_d) & (filtered["date"] <= end_d)]
 
 if filtered.empty:
-    st.warning("No records match the selected filters. Try widening your filter selection.")
+    st.warning("No records match your current filters. Try selecting more seasons or expanding the date range.")
     st.stop()
 
 tab1, tab2, tab3 = st.tabs(["Overview & Charts", "Data Table", "Predict Rides"])
 
 with tab1:
     col1, col2, col3 = st.columns(3)
-    col1.metric("Total Rides", f"{int(filtered['cnt'].sum()):,}")
-    col2.metric("Average Rides / Hr", f"{filtered['cnt'].mean():.1f}")
-    col3.metric("Avg Temp (°C)", f"{filtered['t1'].mean():.1f}")
+    col1.metric("Total Rides", f"{int(filtered['cnt'].sum()):,}", help="Sum of all bike rides in the filtered period.")
+    col2.metric("Average Rides / Hr", f"{filtered['cnt'].mean():.1f}", help="Average number of bikes rented per hour.")
+    col3.metric("Avg Temp (°C)", f"{filtered['t1'].mean():.1f}", help="Average recorded air temperature in Celsius.")
 
     st.subheader("Rides Over Time")
+    st.caption("Hourly bike ride counts across the selected date range.")
     st.line_chart(filtered.set_index("timestamp")["cnt"])
 
     c_left, c_right = st.columns(2)
     with c_left:
         st.subheader("Average Rides by Hour of Day")
+        st.caption("Peak usage typically appears during morning (8 AM) and evening (5–6 PM) commute hours.")
         hourly_avg = filtered.groupby("hour")["cnt"].mean()
         st.bar_chart(hourly_avg)
 
     with c_right:
         st.subheader("Average Rides by Season")
+        st.caption("Compares average hourly demand across each season.")
         season_order = [s for s in ["Spring", "Summer", "Fall", "Winter"] if s in filtered["season_name"].unique()]
         season_avg = filtered.groupby("season_name")["cnt"].mean().reindex(season_order)
         st.bar_chart(season_avg)
 
 with tab2:
     st.subheader("Data Preview")
+    st.caption("Showing the first 100 rows of your filtered dataset with readable labels. Download the full filtered CSV below.")
+
     friendly_df = filtered.rename(
         columns={
             "timestamp": "Timestamp",
@@ -91,9 +117,9 @@ with tab2:
             "t2": "Feels Like Temp (°C)",
             "hum": "Humidity (%)",
             "wind_speed": "Wind Speed (km/h)",
-            "weather_code": "Weather Code",
-            "is_holiday": "Holiday",
-            "is_weekend": "Weekend",
+            "weather_name": "Weather",
+            "holiday_label": "Holiday",
+            "weekend_label": "Weekend",
             "season_name": "Season",
         }
     )[
@@ -105,7 +131,7 @@ with tab2:
             "Feels Like Temp (°C)",
             "Humidity (%)",
             "Wind Speed (km/h)",
-            "Weather Code",
+            "Weather",
             "Holiday",
             "Weekend",
         ]
@@ -123,6 +149,7 @@ with tab2:
 
 with tab3:
     st.subheader("Predict Hourly Bike Rides")
+    st.caption("Pick a quick preset scenario below or adjust the sliders manually to estimate expected rides for that hour.")
 
     @st.cache_resource
     def train_model(data: pd.DataFrame):
@@ -142,36 +169,16 @@ with tab3:
 
     model, mae, r2 = train_model(df)
 
-    p1, p2, p3 = st.columns(3)
-    with p1:
-        pred_season_name = st.selectbox("Season", ["Spring", "Summer", "Fall", "Winter"])
-        pred_hour = st.slider("Hour of Day (0-23)", 0, 23, 8)
-        pred_temp = st.slider("Actual Temp (°C)", float(df["t1"].min()), float(df["t1"].max()), 15.0)
-    with p2:
-        pred_feels = st.slider("Feels Like Temp (°C)", float(df["t2"].min()), float(df["t2"].max()), 15.0)
-        pred_hum = st.slider("Humidity (%)", float(df["hum"].min()), float(df["hum"].max()), 65.0)
-        pred_wind = st.slider("Wind Speed (km/h)", float(df["wind_speed"].min()), float(df["wind_speed"].max()), 12.0)
-    with p3:
-        pred_weather = st.selectbox("Weather Code", sorted(df["weather_code"].dropna().unique().tolist()))
-        pred_weekend = st.selectbox("Weekend?", [0, 1], format_func=lambda x: "Yes" if x == 1 else "No")
-        pred_holiday = st.selectbox("Holiday?", [0, 1], format_func=lambda x: "Yes" if x == 1 else "No")
+    available_weather_codes = sorted(df["weather_code"].dropna().unique().tolist())
 
-    input_row = pd.DataFrame(
-        [
-            {
-                "hour": pred_hour,
-                "t1": pred_temp,
-                "t2": pred_feels,
-                "hum": pred_hum,
-                "wind_speed": pred_wind,
-                "weather_code": pred_weather,
-                "is_holiday": pred_holiday,
-                "is_weekend": pred_weekend,
-                "season": season_reverse_map[pred_season_name],
-            }
-        ]
-    )
+    def closest_weather(target_code: float) -> float:
+        return target_code if target_code in available_weather_codes else available_weather_codes[0]
 
-    predicted_rides = max(0, int(round(model.predict(input_row)[0])))
-    st.metric("Predicted Rides in That Hour", f"{predicted_rides:,}")
-    st.caption(f"Model accuracy on test data — R²: {r2:.2f} | Average error (MAE): ~{mae:.0f} rides/hr")
+    # Preset scenarios for easy testing
+    if "preset_season" not in st.session_state:
+        st.session_state.preset_season = "Summer"
+        st.session_state.preset_hour = 8
+        st.session_state.preset_temp = 20.0
+        st.session_state.preset_feels = 20.0
+        st.session_state.preset_hum = 60.0
+        st.session
