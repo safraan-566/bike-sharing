@@ -41,6 +41,18 @@ df["weather_name"] = df["weather_code"].map(weather_map).fillna(
 df["holiday_label"] = df["is_holiday"].map({0: "No", 1: "Yes"}).fillna("No")
 df["weekend_label"] = df["is_weekend"].map({0: "No", 1: "Yes"}).fillna("No")
 
+feature_labels = {
+    "hour": "Hour of Day",
+    "t1": "Actual Temp (°C)",
+    "t2": "Feels Like Temp (°C)",
+    "hum": "Humidity (%)",
+    "wind_speed": "Wind Speed (km/h)",
+    "weather_code": "Weather Condition",
+    "is_holiday": "Holiday",
+    "is_weekend": "Weekend",
+    "season": "Season",
+}
+
 
 def infer_season_from_date(d: date) -> str:
     if d.month in (3, 4, 5):
@@ -54,6 +66,16 @@ def infer_season_from_date(d: date) -> str:
 
 def infer_weekend_from_date(d: date) -> int:
     return 1 if d.weekday() >= 5 else 0
+
+
+def classify_demand_level(rides: int, data: pd.DataFrame) -> str:
+    q33 = data["cnt"].quantile(0.33)
+    q67 = data["cnt"].quantile(0.67)
+    if rides < q33:
+        return "Low Demand"
+    if rides < q67:
+        return "Moderate Demand"
+    return "High Demand"
 
 
 # Sidebar filters
@@ -203,7 +225,7 @@ with tab2:
 with tab3:
     st.subheader("Future Scenario Ride Predictor")
     st.caption(
-        "Choose a future date and expected weather conditions to estimate both a single hour and a full 24-hour forecast."
+        "Choose a future date and expected weather conditions, then click Predict Rides to estimate hourly and 24-hour demand."
     )
 
     @st.cache_resource
@@ -220,9 +242,17 @@ with tab3:
         preds = model.predict(X_test)
         mae = mean_absolute_error(y_test, preds)
         r2 = r2_score(y_test, preds)
-        return model, mae, r2
 
-    model, mae, r2 = train_model(df)
+        importance_df = pd.DataFrame(
+            {
+                "Feature": [feature_labels.get(col, col) for col in features],
+                "Importance": model.feature_importances_,
+            }
+        ).sort_values("Importance", ascending=False)
+
+        return model, mae, r2, importance_df
+
+    model, mae, r2, importance_df = train_model(df)
 
     available_weather_codes = sorted(df["weather_code"].dropna().unique().tolist())
 
@@ -232,7 +262,7 @@ with tab3:
     today = date.today()
     default_future_date = today + timedelta(days=1)
 
-    if "future_date" not in st.session_state:
+    def apply_default_scenario():
         st.session_state.future_date = default_future_date
         st.session_state.preset_hour = 8
         st.session_state.preset_temp = 20.0
@@ -241,6 +271,9 @@ with tab3:
         st.session_state.preset_wind = 12.0
         st.session_state.preset_weather = closest_weather(1.0)
         st.session_state.preset_holiday = 0
+
+    if "future_date" not in st.session_state:
+        apply_default_scenario()
 
     b1, b2, b3 = st.columns(3)
     if b1.button("Tomorrow Morning Commute"):
@@ -252,6 +285,7 @@ with tab3:
         st.session_state.preset_wind = 10.0
         st.session_state.preset_weather = closest_weather(1.0)
         st.session_state.preset_holiday = 0
+        st.session_state["prediction_ready"] = True
 
     if b2.button("Next Weekend Afternoon"):
         days_until_sat = (5 - today.weekday()) % 7
@@ -264,6 +298,7 @@ with tab3:
         st.session_state.preset_wind = 11.0
         st.session_state.preset_weather = closest_weather(1.0)
         st.session_state.preset_holiday = 0
+        st.session_state["prediction_ready"] = True
 
     if b3.button("Cool Rainy Evening (Next Week)"):
         st.session_state.future_date = today + timedelta(days=7)
@@ -274,6 +309,7 @@ with tab3:
         st.session_state.preset_wind = 20.0
         st.session_state.preset_weather = closest_weather(7.0)
         st.session_state.preset_holiday = 0
+        st.session_state["prediction_ready"] = True
 
     p1, p2, p3 = st.columns(3)
     with p1:
@@ -335,76 +371,113 @@ with tab3:
             format_func=lambda x: "Yes" if x == 1 else "No",
         )
 
-    forecast_rows = [
-        {
-            "hour": h,
-            "t1": pred_temp,
-            "t2": pred_feels,
-            "hum": pred_hum,
-            "wind_speed": pred_wind,
-            "weather_code": pred_weather,
-            "is_holiday": pred_holiday,
-            "is_weekend": inferred_weekend,
-            "season": season_reverse_map[inferred_season],
-        }
-        for h in range(24)
-    ]
-    forecast_X = pd.DataFrame(forecast_rows)
-    raw_preds = model.predict(forecast_X)
+    act1, act2, act3 = st.columns(3)
+    if act1.button("Predict Rides", type="primary"):
+        st.session_state["prediction_ready"] = True
 
-    forecast_df = pd.DataFrame(
-        {
-            "Hour": [f"{h:02d}:00" for h in range(24)],
-            "Date": [target_date.isoformat()] * 24,
-            "Season": [inferred_season] * 24,
-            "Weather": [weather_map.get(pred_weather, "Weather")] * 24,
-            "Predicted Rides": [max(0, int(round(val))) for val in raw_preds],
-        }
-    )
+    if act2.button("Reset Scenario"):
+        apply_default_scenario()
+        st.session_state["prediction_ready"] = True
+        st.rerun()
 
-    selected_hr_rides = int(forecast_df.loc[pred_hour, "Predicted Rides"])
-    peak_forecast_row = forecast_df.loc[forecast_df["Predicted Rides"].idxmax()]
-    total_24h_rides = int(forecast_df["Predicted Rides"].sum())
+    if st.session_state.get("prediction_ready", True):
+        forecast_rows = [
+            {
+                "hour": h,
+                "t1": pred_temp,
+                "t2": pred_feels,
+                "hum": pred_hum,
+                "wind_speed": pred_wind,
+                "weather_code": pred_weather,
+                "is_holiday": pred_holiday,
+                "is_weekend": inferred_weekend,
+                "season": season_reverse_map[inferred_season],
+            }
+            for h in range(24)
+        ]
+        forecast_X = pd.DataFrame(forecast_rows)
+        raw_preds = model.predict(forecast_X)
 
-    st.markdown(
-        f"**Scenario Summary:** `{target_date}` ({inferred_season}, {weather_map.get(pred_weather, 'Weather')}) — "
-        f"Peak hour expected around **{peak_forecast_row['Hour']}** (~{int(peak_forecast_row['Predicted Rides']):,} rides)"
-    )
-
-    res1, res2, res3, res4 = st.columns(4)
-    res1.metric(
-        f"Rides at {pred_hour:02d}:00",
-        f"{selected_hr_rides:,}",
-        help="Predicted rides for your selected hour on the target date.",
-    )
-    res2.metric(
-        "24-Hr Forecast Total",
-        f"{total_24h_rides:,}",
-        help="Sum of predicted hourly rides across all 24 hours for this scenario.",
-    )
-    res3.metric(
-        "Model Fit (R²)",
-        f"{r2:.2f}",
-        help="Closer to 1.00 means the model explains more of the variation in hourly bike rides.",
-    )
-    res4.metric(
-        "Typical Error (MAE)",
-        f"±{mae:.0f} rides",
-        help="Average difference between predicted and actual hourly rides on unseen test data.",
-    )
-
-    st.subheader(f"24-Hour Predicted Rides for {target_date}")
-    st.caption("Hourly forecast curve across 00:00 to 23:00 using your selected future date and weather inputs.")
-    st.line_chart(forecast_df.set_index("Hour")["Predicted Rides"])
-
-    with st.expander("View & Download 24-Hour Forecast Table"):
-        st.dataframe(forecast_df, use_container_width=True)
-        st.download_button(
-            label="Download 24-Hour Forecast (CSV)",
-            data=forecast_df.to_csv(index=False).encode("utf-8"),
-            file_name=f"forecast_{target_date.isoformat()}.csv",
-            mime="text/csv",
+        forecast_df = pd.DataFrame(
+            {
+                "Hour": [f"{h:02d}:00" for h in range(24)],
+                "Date": [target_date.isoformat()] * 24,
+                "Season": [inferred_season] * 24,
+                "Weather": [weather_map.get(pred_weather, "Weather")] * 24,
+                "Predicted Rides": [max(0, int(round(val))) for val in raw_preds],
+            }
         )
+
+        selected_hr_rides = int(forecast_df.loc[pred_hour, "Predicted Rides"])
+        peak_forecast_row = forecast_df.loc[forecast_df["Predicted Rides"].idxmax()]
+        total_24h_rides = int(forecast_df["Predicted Rides"].sum())
+        demand_label = classify_demand_level(selected_hr_rides, df)
+
+        if act3.button("Save Current as Baseline"):
+            st.session_state["saved_baseline"] = {
+                "label": f"{target_date} ({pred_hour:02d}:00, {weather_map.get(pred_weather, 'Weather')})",
+                "hour_rides": selected_hr_rides,
+                "total_24h": total_24h_rides,
+            }
+
+        st.markdown(
+            f"**Scenario Summary:** `{target_date}` ({inferred_season}, {weather_map.get(pred_weather, 'Weather')}) — "
+            f"Peak hour expected around **{peak_forecast_row['Hour']}** (~{int(peak_forecast_row['Predicted Rides']):,} rides)"
+        )
+
+        res1, res2, res3, res4, res5 = st.columns(5)
+        res1.metric(
+            f"Rides at {pred_hour:02d}:00",
+            f"{selected_hr_rides:,}",
+            help="Predicted rides for your selected hour on the target date.",
+        )
+        res2.metric(
+            "Demand Level",
+            demand_label,
+            help="Compares predicted hourly rides against historical Low (bottom 33%), Moderate (middle 34%), and High (top 33%) tiers.",
+        )
+        res3.metric(
+            "24-Hr Forecast Total",
+            f"{total_24h_rides:,}",
+            help="Sum of predicted hourly rides across all 24 hours for this scenario.",
+        )
+        res4.metric(
+            "Model Fit (R²)",
+            f"{r2:.2f}",
+            help="Closer to 1.00 means the model explains more of the variation in hourly bike rides.",
+        )
+        res5.metric(
+            "Typical Error (MAE)",
+            f"±{mae:.0f} rides",
+            help="Average difference between predicted and actual hourly rides on unseen test data.",
+        )
+
+        if "saved_baseline" in st.session_state:
+            base = st.session_state["saved_baseline"]
+            diff_hr = selected_hr_rides - base["hour_rides"]
+            diff_24h = total_24h_rides - base["total_24h"]
+            st.success(
+                f"**Comparison vs. Saved Baseline ({base['label']}):** "
+                f"Selected hour change: **{diff_hr:+,} rides** ({base['hour_rides']:,} → {selected_hr_rides:,})  •  "
+                f"24-hr total change: **{diff_24h:+,} rides** ({base['total_24h']:,} → {total_24h_rides:,})"
+            )
+
+        st.subheader(f"24-Hour Predicted Rides for {target_date}")
+        st.caption("Hourly forecast curve across 00:00 to 23:00 using your selected future date and weather inputs.")
+        st.line_chart(forecast_df.set_index("Hour")["Predicted Rides"])
+
+        with st.expander("Top Model Drivers (Feature Importance)"):
+            st.caption("Shows how much each input feature contributes to Random Forest split decisions.")
+            st.bar_chart(importance_df.set_index("Feature")["Importance"])
+
+        with st.expander("View & Download 24-Hour Forecast Table"):
+            st.dataframe(forecast_df, use_container_width=True)
+            st.download_button(
+                label="Download 24-Hour Forecast (CSV)",
+                data=forecast_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"forecast_{target_date.isoformat()}.csv",
+                mime="text/csv",
+            )
 
 st.divider()
 st.caption(
