@@ -141,7 +141,7 @@ st.info(
     f"Records: *{len(filtered):,}*"
 )
 
-tab1, tab2, tab3 = st.tabs(["Overview", "Data Table", "Future Scenario Predictor"])
+tab1, tab2, tab3 = st.tabs(["Overview", "Future Scenario Predictor", "Data Table"])
 
 with tab1:
     st.subheader("Key Summary Metrics")
@@ -158,48 +158,6 @@ with tab1:
     col4.metric("Peak Hour", f"{peak_hr:02d}:00", help="Hour of day with the highest average ride count.")
 
 with tab2:
-    st.subheader("Data Preview")
-    st.caption("Showing the first 100 rows of your filtered dataset with readable labels. Download the full filtered CSV below.")
-
-    friendly_df = filtered.rename(
-        columns={
-            "timestamp": "Timestamp",
-            "cnt": "Rides",
-            "t1": "Actual Temp (°C)",
-            "t2": "Feels Like Temp (°C)",
-            "hum": "Humidity (%)",
-            "wind_speed": "Wind Speed (km/h)",
-            "weather_name": "Weather",
-            "holiday_label": "Holiday",
-            "weekend_label": "Weekend",
-            "season_name": "Season",
-        }
-    )[
-        [
-            "Timestamp",
-            "Season",
-            "Rides",
-            "Actual Temp (°C)",
-            "Feels Like Temp (°C)",
-            "Humidity (%)",
-            "Wind Speed (km/h)",
-            "Weather",
-            "Holiday",
-            "Weekend",
-        ]
-    ]
-
-    st.dataframe(friendly_df.head(100), use_container_width=True)
-
-    csv_data = friendly_df.to_csv(index=False).encode("utf-8")
-    st.download_button(
-        label="Download Filtered Data (CSV)",
-        data=csv_data,
-        file_name="filtered_bike_sharing.csv",
-        mime="text/csv",
-    )
-
-with tab3:
     st.subheader("Future Scenario Ride Predictor")
     st.caption(
         "Choose a future date and expected weather conditions, then click Predict Rides to estimate hourly and 24-hour demand."
@@ -455,6 +413,48 @@ with tab3:
                 file_name=f"forecast_{target_date.isoformat()}.csv",
                 mime="text/csv",
             )
+
+with tab3:
+    st.subheader("Data Preview")
+    st.caption("Showing the first 100 rows of your filtered dataset with readable labels. Download the full filtered CSV below.")
+
+    friendly_df = filtered.rename(
+        columns={
+            "timestamp": "Timestamp",
+            "cnt": "Rides",
+            "t1": "Actual Temp (°C)",
+            "t2": "Feels Like Temp (°C)",
+            "hum": "Humidity (%)",
+            "wind_speed": "Wind Speed (km/h)",
+            "weather_name": "Weather",
+            "holiday_label": "Holiday",
+            "weekend_label": "Weekend",
+            "season_name": "Season",
+        }
+    )[
+        [
+            "Timestamp",
+            "Season",
+            "Rides",
+            "Actual Temp (°C)",
+            "Feels Like Temp (°C)",
+            "Humidity (%)",
+            "Wind Speed (km/h)",
+            "Weather",
+            "Holiday",
+            "Weekend",
+        ]
+    ]
+
+    st.dataframe(friendly_df.head(100), use_container_width=True)
+
+    csv_data = friendly_df.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="Download Filtered Data (CSV)",
+        data=csv_data,
+        file_name="filtered_bike_sharing.csv",
+        mime="text/csv",
+    )
 
 st.divider()
 st.caption(
